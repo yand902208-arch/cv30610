@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 物件即時辨識</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+<style>
+:root{font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#1e293b;background:#eef2ff}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{background:linear-gradient(135deg,#eef2ff,#f8fafc)}
+.app{height:100dvh;max-width:1440px;margin:auto;padding:14px 20px;display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2.15fr);grid-template-rows:auto minmax(0,1fr) auto;gap:12px}
+header{text-align:center;grid-column:1 / -1}
+h1{font-size:clamp(22px,2.2vw,32px);margin:0 0 3px}
+header p{margin:0;color:#64748b;font-size:13px}
+.panel{background:#fff;border:1px solid #e2e8f0;border-radius:15px;padding:14px 17px;box-shadow:0 7px 22px #0f172a0a}
+.step-title{font-size:16px;font-weight:750;margin:0 0 10px}
+.step-one{grid-column:1;grid-row:2;min-height:0;display:flex;flex-direction:column;justify-content:flex-start;padding:18px 15px;overflow:auto}
+.step-one .step-title{margin-bottom:16px}
+.step-one .step-one .step-one .mode-panel input[type=url]{width:100%;min-width:0}
+.step-one .mode-panel .action{width:100%}
+.mode-panel{display:flex;align-items:center;gap:10px;margin-top:9px;min-height:38px}
+.mode-panel input[type=url]{flex:1;min-width:160px;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;font-size:13px}
+.action{border:0;border-radius:9px;background:#4f46e5;color:#fff;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap}
+.action.secondary{background:#e2e8f0;color:#334155}
+.action:disabled{opacity:.45;cursor:not-allowed}
+.hint{font-size:12px;color:#64748b;margin:7px 0 0;line-height:1.45}
+.status{font-size:13px;color:#475569;margin-top:7px;min-height:18px}
+.status.error{color:#b91c1c}
+.main{grid-column:2;grid-row:2;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(280px,.85fr);grid-template-rows:minmax(0,1fr);gap:12px}
+.camera-panel,.result-panel{min-height:0;display:flex;flex-direction:column}
+.camera-area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#f8fafc;border:2px dashed #cbd5e1;border-radius:12px;color:#94a3b8;padding:8px}
+#webcam-container{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+#webcam-container canvas{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:9px}
+.camera-actions{display:flex;gap:9px;margin-top:10px;flex:0 0 auto}
+.results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;align-content:start;overflow:auto;min-height:0;padding:2px}
+.result-item{border:1px solid #e2e8f0;border-radius:10px;padding:10px;background:#fbfdff;min-width:0}
+.result-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin-bottom:7px}
+.result-name{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.result-score{font-variant-numeric:tabular-nums;color:#475569;white-space:nowrap}
+.bar{height:9px;border-radius:20px;background:#e2e8f0;overflow:hidden}
+.fill{height:100%;width:0;background:linear-gradient(90deg,#6366f1,#0ea5e9);border-radius:20px;transition:width .18s}
+.best{margin-top:auto;padding:12px;border-radius:10px;background:#eef2ff;color:#3730a3;text-align:center;font-weight:750;font-size:15px;flex:0 0 auto}
+footer{text-align:center;color:#94a3b8;font-size:11px;grid-column:1 / -1}
+
+@media(max-width:760px){
+ html,body{height:auto;min-height:100%;overflow:auto}
+ .app{height:auto;min-height:100dvh;padding:12px;display:flex;flex-direction:column;overflow:visible}
+ .step-one{order:1;min-height:0}
+ .main{order:2;grid-template-columns:1fr;grid-template-rows:auto auto;flex:none}
+ .camera-panel{min-height:48vh}
+ .result-panel{min-height:34vh}
+ .camera-area{min-height:260px}
+ .results{grid-template-columns:repeat(2,minmax(0,1fr))}
+ footer{order:3}
+}
+@media(max-height:650px) and (min-width:761px){
+ .app{padding:8px 16px;gap:7px;grid-template-columns:minmax(240px,1fr) minmax(0,2.15fr);grid-template-rows:auto minmax(0,1fr) auto}
+ .panel{padding:9px 12px}
+ .step-title{margin-bottom:6px}
+ .hint{margin-top:4px}
+ .camera-actions{margin-top:7px}
+}
+
+/* Step 1 compact typography */
+.step-one, #step1, .step1, [data-step="1"] { font-size: 12px; }
+.step-one h1, .step-one h2, .step-one h3,
+#step1 h1, #step1 h2, #step1 h3,
+.step1 h1, .step1 h2, .step1 h3,
+[data-step="1"] h1, [data-step="1"] h2, [data-step="1"] h3 {
+  font-size: 14px;
+}
+.step-one label, .step-one button, .step-one input, .step-one select,
+#step1 label, #step1 button, #step1 input, #step1 select,
+.step1 label, .step1 button, .step1 input, .step1 select,
+[data-step="1"] label, [data-step="1"] button, [data-step="1"] input, [data-step="1"] select {
+  font-size: 11px;
+}
+
+
+/* Step 3 result rows: one category per row */
+#results,
+#resultsEl,
+.results,
+.results-list {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 8px;
+}
+#results > *,
+#resultsEl > *,
+.results > *,
+.results-list > * {
+  width: 100%;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+
+
+.step-one .mode-panel{
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:11px;
+  margin-top:4px;
+  min-height:0;
+}
+.step-one .github-help{
+  display:block;
+  margin:0;
+  font-size:13px;
+  line-height:1.65;
+}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <h1>🤖 AI 物件即時辨識</h1>
+  <p>Teachable Machine｜GitHub Pages 模型載入與即時辨識</p>
+</header>
+
+<section class="panel step-one">
+  <div class="step-title">步驟一｜GitHub 模型自動載入</div>
+  <div class="hint github-help">網頁開啟後會自動從目前 GitHub Pages 同一資料夾讀取 model.json、metadata.json 與模型權重，無須輸入網址或按下載入。</div>
+  <div id="status" class="status">正在準備自動載入模型……</div>
+</section>
+
+<section class="main">
+  <section class="panel camera-panel">
+    <div class="step-title">步驟二｜攝影機即時辨識</div>
+    <div class="camera-area"><div id="webcam-container">模型載入成功後，按下「啟動鏡頭」</div></div>
+    <div class="camera-actions">
+      <button class="action" id="start-camera" disabled>啟動鏡頭</button>
+      <button class="action secondary" id="stop-camera" disabled>停止鏡頭</button>
+    </div>
+  </section>
+
+  <section class="panel result-panel">
+    <div class="step-title">步驟三｜辨識結果（依模型類別順序）</div>
+<div id="results" class="results"><span class="hint">等待模型載入……</span></div>
+    <div id="best-result" class="best">等待辨識中……</div>
+  </section>
+</section>
+<footer>AI 物件即時辨識｜Teachable Machine + TensorFlow.js</footer>
+</div>
+
+<script>
+let model=null, webcam=null, running=false, animationId=null, predicting=false;
+const $=id=>document.getElementById(id);
+const statusEl=$("status");
+const webcamContainer=$("webcam-container");
+const resultsEl=$("results");
+const bestEl=$("best-result");
+const startBtn=$("start-camera");
+const stopBtn=$("stop-camera");
+
+function setStatus(message,error=false){
+  statusEl.textContent=message;
+  statusEl.className=error?"status error":"status";
+}
+
+// 以目前網頁所在資料夾為模型根目錄，頁面載入時自動載入預設檔名。
+async function autoLoadGithubModel(){
+  if(location.protocol!=="https:" && location.protocol!=="http:"){
+    setStatus("模型自動載入需要透過 GitHub Pages（https://）或 HTTP 伺服器開啟此網頁。",true);
+    return;
+  }
+  const base=new URL(".",window.location.href);
+  const modelUrl=new URL("model.json",base).href;
+  const metadataUrl=new URL("metadata.json",base).href;
+  await loadWith(
+    ()=>tmImage.load(modelUrl,metadataUrl),
+    "正在自動載入同資料夾的 model.json、metadata.json 與模型權重……"
+  );
+}
+
+async function loadWith(loader,message){
+  try{
+    await stopCamera(false);
+    model=null;
+    startBtn.disabled=true;
+    resultsEl.replaceChildren();
+    bestEl.textContent="等待辨識中……";
+    setStatus(message);
+    const loaded=await loader();
+    model=loaded;
+    const names=model.getClassLabels
+      ? model.getClassLabels()
+      : Array.from({length:model.getTotalClasses()},(_,i)=>`類別 ${i+1}`);
+    resultsEl.replaceChildren();
+    names.forEach(name=>resultsEl.appendChild(makeResultItem(name)));
+    setStatus(`模型載入成功！共 ${names.length} 個可辨識類別，可以啟動鏡頭。`);
+    bestEl.textContent="模型已準備完成";
+    startBtn.disabled=false;
+  }catch(err){
+    console.error(err);
+    model=null;
+    startBtn.disabled=true;
+    setStatus("模型載入失敗："+(err.message||err)+"。請確認模型檔案完整，且 model.json 與權重檔相符。",true);
+  }
+}
+
+function makeResultItem(name){
+  const item=document.createElement("div");
+  item.className="result-item";
+  const head=document.createElement("div");
+  head.className="result-head";
+  const label=document.createElement("span");
+  label.className="result-name";
+  label.textContent=name;
+  const score=document.createElement("span");
+  score.className="result-score";
+  score.textContent="0.0%";
+  head.append(label,score);
+  const bar=document.createElement("div");
+  bar.className="bar";
+  const fill=document.createElement("div");
+  fill.className="fill";
+  bar.append(fill);
+  item.append(head,bar);
+  item._score=score;
+  item._fill=fill;
+  item._label=label;
+  return item;
+}
+
+async function startCamera(){
+  if(!model||running)return;
+  try{
+    setStatus("正在啟動攝影機，請允許瀏覽器使用鏡頭……");
+    webcam=new tmImage.Webcam(480,360,true);
+    await webcam.setup();
+    await webcam.play();
+    webcamContainer.replaceChildren(webcam.canvas);
+    running=true;
+    startBtn.disabled=true;
+    stopBtn.disabled=false;
+    setStatus("攝影機已啟動，正在即時辨識。");
+    loop();
+  }catch(err){
+    console.error(err);
+    setStatus("攝影機啟動失敗："+(err.message||err)+"。請檢查瀏覽器攝影機權限。",true);
+    running=false;
+    startBtn.disabled=false;
+  }
+}
+
+async function stopCamera(update=true){
+  running=false;
+  if(animationId!==null)cancelAnimationFrame(animationId);
+  animationId=null;
+  if(webcam){
+    try{await webcam.stop()}catch(e){}
+    webcam=null;
+  }
+  webcamContainer.textContent="攝影機已停止";
+  startBtn.disabled=!model;
+  stopBtn.disabled=true;
+  if(update&&model)setStatus("模型已載入，可以重新啟動攝影機。");
+}
+
+async function loop(){
+  if(!running)return;
+  webcam.update();
+  if(!predicting){
+    predicting=true;
+    try{await predict(webcam.canvas)}
+    catch(err){
+      console.error(err);
+      setStatus("辨識錯誤："+(err.message||err),true);
+    }finally{
+      predicting=false;
+    }
+  }
+  if(running)animationId=requestAnimationFrame(loop);
+}
+
+async function predict(source){
+  const predictions=await model.predict(source);
+  const items=Array.from(resultsEl.querySelectorAll(".result-item"));
+  predictions.forEach((prediction,index)=>{
+    const item=items[index];
+    if(item){
+      const pct=prediction.probability*100;
+      item._score.textContent=pct.toFixed(1)+"%";
+      item._fill.style.width=pct+"%";
+    }
+  });
+  let best=predictions[0];
+  for(const prediction of predictions){
+    if(!best||prediction.probability>best.probability)best=prediction;
+  }
+  if(best){
+    bestEl.textContent=`最高可能：${best.className}（${(best.probability*100).toFixed(1)}%）`;
+  }
+}
+
+window.addEventListener("load",()=>autoLoadGithubModel());
+startBtn.addEventListener("click",startCamera);
+stopBtn.addEventListener("click",()=>stopCamera(true));
+</script>
+</body>
+</html>

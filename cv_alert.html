@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 即時物件辨識</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+<style>
+:root{font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#f8fafc;background:#090d18}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{background:radial-gradient(ellipse at 50% 0%,#102d48 0%,#080d19 58%,#050914 100%)}
+.app{height:100dvh;width:100%;padding:14px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(260px,.8fr);gap:14px}
+.panel{min-width:0;min-height:0;background:linear-gradient(145deg,#101d31eF,#0a1222f5);border:1px solid #1b7890;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px #20d9ff12,0 0 24px #00c8ff12,inset 0 0 28px #0ea5e90a,0 12px 36px #0008}
+.camera-panel{display:flex;flex-direction:column;padding:10px;position:relative}
+.camera-panel:before,.result-panel:before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(#22d3ee08 1px,transparent 1px),linear-gradient(90deg,#22d3ee08 1px,transparent 1px);background-size:28px 28px;mask-image:linear-gradient(to bottom,black,transparent 75%)}
+.toolbar{position:relative;z-index:1;display:flex;align-items:center;gap:7px;flex-wrap:nowrap;white-space:nowrap;overflow-x:auto;padding:0 0 9px;scrollbar-width:thin;scrollbar-color:#1e7490 transparent}
+button,select{flex:0 0 auto;border:1px solid #3b8298;border-radius:7px;padding:8px 11px;font-size:12px;line-height:1.15;font-weight:750;white-space:nowrap;color:#e6fbff;cursor:pointer;box-shadow:0 0 12px #0ea5e918}
+#load-button{background:linear-gradient(135deg,#164e83,#075985)}#start-button{background:linear-gradient(135deg,#047857,#065f46)}#stop-button{background:linear-gradient(135deg,#334155,#1e293b)}
+button:disabled{opacity:.4;cursor:not-allowed}select{background:#10283b;border:1px solid #24728b;min-width:118px;max-width:190px}
+#folder-input{display:none}
+.camera-area{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#0c1c2d,#020610 75%);border:1px solid #16718c;border-radius:9px;overflow:hidden;box-shadow:inset 0 0 30px #06b6d41a,0 0 18px #0891b222}
+#webcam-container{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+#webcam-container canvas{display:block;width:100%;height:100%;object-fit:contain}
+.result-panel{display:flex;align-items:center;justify-content:center;padding:20px;text-align:center}
+#result-state{position:relative;z-index:1;font-size:clamp(17px,2.7vw,34px);font-weight:850;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em;text-shadow:0 0 14px #22d3ee35}
+#result-state.detected{color:#fb7185;text-shadow:0 0 18px #ef4444aa}
+#result-state.not-detected{color:#8bd5e8}
+#alert-banner{display:none;position:absolute;z-index:3;left:3%;right:3%;top:3%;padding:clamp(8px,2vw,18px);text-align:center;background:#e00000ed;border:4px solid #fff;box-shadow:0 0 0 5px #ffcf00,0 0 32px 12px #ff0000;border-radius:10px;color:white;font-weight:1000;transform:rotate(-1deg);text-shadow:2px 3px #650000;pointer-events:none}
+#alert-banner .warning{font-size:clamp(22px,3.6vw,48px);line-height:1.05;letter-spacing:.04em;white-space:nowrap}
+#alert-banner .detected{font-size:clamp(14px,2vw,24px);margin-top:5px;white-space:nowrap}
+.camera-panel.alerting .camera-area{border:7px solid #ff1717;animation:cameraFlash .28s steps(2,end) infinite}
+.camera-panel.alerting #alert-banner{display:block;animation:bannerShake .13s linear infinite}
+@keyframes cameraFlash{0%,100%{box-shadow:inset 0 0 0 5px #ffef00,0 0 20px #ff0000}50%{box-shadow:inset 0 0 0 5px #fff,0 0 42px 12px #ff0000}}
+@keyframes bannerShake{0%{margin-left:0}25%{margin-left:-5px}50%{margin-left:5px}75%{margin-left:-3px}}
+@media(max-width:700px){html,body{height:auto;min-height:100%;overflow:auto}.app{height:auto;min-height:100dvh;display:flex;flex-direction:column;padding:8px;gap:8px}.camera-panel{height:62dvh;min-height:330px}.toolbar{gap:6px}button,select{padding:7px 9px;font-size:11px}.result-panel{min-height:25dvh}}
+</style>
+</head>
+<body>
+<main class="app">
+  <section class="panel camera-panel" id="camera-panel">
+    <div class="toolbar">
+      <button id="load-button" type="button">載入模型</button>
+      <select id="class-select" aria-label="選擇辨識物件" disabled><option value="">選擇辨識物件</option></select>
+      <button id="start-button" type="button" disabled>開始辨識</button>
+      <button id="stop-button" type="button" disabled>停止辨識</button>
+      <input id="folder-input" type="file" webkitdirectory directory multiple accept=".json,.bin">
+    </div>
+    <div class="camera-area">
+      <div id="webcam-container"></div>
+      <div id="alert-banner" aria-live="assertive"><div class="warning">⚠ WARNING!</div><div class="detected" id="alert-text">偵測到 P！</div></div>
+    </div>
+  </section>
+  <section class="panel result-panel"><div id="result-state" class="not-detected">等待載入模型</div></section>
+</main>
+<script>
+let model=null,webcam=null,running=false,rafId=null,predicting=false,alertActive=false;
+const $=id=>document.getElementById(id);
+const loadButton=$('load-button'),startButton=$('start-button'),stopButton=$('stop-button');
+const folderInput=$('folder-input'),classSelect=$('class-select');
+const cameraPanel=$('camera-panel'),webcamContainer=$('webcam-container'),resultState=$('result-state');
+loadButton.addEventListener('click',()=>folderInput.click());
+folderInput.addEventListener('change',async()=>{
+  const files=Array.from(folderInput.files||[]);
+  const findFile=name=>files.find(file=>file.name.toLowerCase()===name);
+  const modelFile=findFile('model.json'),metadataFile=findFile('metadata.json'),weightsFile=findFile('weights.bin');
+  if(!modelFile||!metadataFile||!weightsFile){resultState.textContent='模型檔案不完整';folderInput.value='';return;}
+  loadButton.disabled=true;loadButton.textContent='載入中…';
+  await stopCamera();
+  try{
+    model=await tmImage.loadFromFiles(modelFile,weightsFile,metadataFile);
+    const labels=model.getClassLabels();
+    classSelect.replaceChildren(new Option('選擇辨識物件',''));
+    labels.forEach(label=>classSelect.add(new Option(label,label)));
+    classSelect.disabled=false;
+    startButton.disabled=false;
+    resultState.textContent='請選擇辨識物件';
+    resultState.className='not-detected';
+    loadButton.textContent='重新載入模型';
+  }catch(error){console.error(error);model=null;classSelect.disabled=true;startButton.disabled=true;resultState.textContent='模型載入失敗';loadButton.textContent='重新載入模型';}
+  finally{loadButton.disabled=false;folderInput.value='';}
+});
+classSelect.addEventListener('change',()=>{
+  setAlert(false);
+  if(classSelect.value){resultState.textContent='準備辨識：'+classSelect.value;resultState.className='not-detected';}
+  else{resultState.textContent='請選擇辨識物件';resultState.className='not-detected';}
+});
+startButton.addEventListener('click',async()=>{
+  if(!model||!classSelect.value||running)return;
+  try{
+    webcam=new tmImage.Webcam(640,480,true);
+    await webcam.setup();await webcam.play();
+    webcamContainer.replaceChildren(webcam.canvas);
+    running=true;startButton.disabled=true;stopButton.disabled=false;classSelect.disabled=true;
+    resultState.textContent='辨識中';resultState.className='not-detected';
+    loop();
+  }catch(error){console.error(error);resultState.textContent='無法啟動鏡頭';await stopCamera();}
+});
+stopButton.addEventListener('click',stopCamera);
+async function stopCamera(){
+  running=false;if(rafId!==null)cancelAnimationFrame(rafId);rafId=null;
+  if(webcam){try{await webcam.stop()}catch(error){}webcam=null;}
+  webcamContainer.replaceChildren();setAlert(false);
+  startButton.disabled=!model;stopButton.disabled=true;classSelect.disabled=!model;
+  if(model&&classSelect.value){resultState.textContent='已停止辨識';resultState.className='not-detected';}
+}
+async function loop(){
+  if(!running)return;webcam.update();
+  if(!predicting){predicting=true;try{await predict(webcam.canvas)}catch(error){console.error(error)}finally{predicting=false;}}
+  if(running)rafId=requestAnimationFrame(loop);
+}
+async function predict(source){
+  const target=classSelect.value;if(!target)return;
+  const predictions=await model.predict(source);
+  const match=predictions.find(item=>item.className===target);
+  const probability=match?match.probability:0;
+  if(!alertActive&&probability>=.80)setAlert(true);
+  else if(alertActive&&probability<.55)setAlert(false);
+  if(!alertActive){resultState.textContent=probability>=.80?'偵測到：'+target:'未偵測到：'+target;resultState.className=probability>=.80?'detected':'not-detected';}
+}
+function setAlert(active){
+  alertActive=active;cameraPanel.classList.toggle('alerting',active);
+  if(active){$('alert-text').textContent='偵測到 '+classSelect.value+'！';resultState.textContent='⚠ 偵測到：'+classSelect.value;resultState.className='detected';}
+}
+</script>
+</body>
+</html>
